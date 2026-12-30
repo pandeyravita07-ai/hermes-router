@@ -43,17 +43,34 @@ function jsonResp(obj, status = 200) {
   });
 }
 
+const REQUEST_TIMEOUT_MS = 12000;
+
 async function raceWave(models, targetUrl, outHeaders, baseBody, errors) {
   const controllers = models.map(() => new AbortController());
+  const timers = [];
+  let settled = false;
+
+  const cleanupTimers = () => {
+    for (const t of timers) clearTimeout(t);
+  };
 
   const tasks = models.map(async (model, idx) => {
+    const controller = controllers[idx];
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    timers.push(timer);
+
     const body = JSON.stringify({ ...baseBody, model });
-    const resp = await fetch(targetUrl, {
-      method: "POST",
-      headers: outHeaders,
-      body,
-      signal: controllers[idx].signal,
-    });
+    let resp;
+    try {
+      resp = await fetch(targetUrl, {
+        method: "POST",
+        headers: outHeaders,
+        body,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");
@@ -61,6 +78,15 @@ async function raceWave(models, targetUrl, outHeaders, baseBody, errors) {
       throw new Error(`${model}: HTTP ${resp.status}`);
     }
 
+    if (settled) {
+      if (resp.body) {
+        resp.body.cancel().catch(() => {});
+      }
+      throw new Error(`${model}: lost race`);
+    }
+
+    settled = true;
+    cleanupTimers();
     for (let i = 0; i < controllers.length; i++) {
       if (i !== idx) controllers[i].abort();
     }
@@ -68,20 +94,17 @@ async function raceWave(models, targetUrl, outHeaders, baseBody, errors) {
     return { model, resp };
   });
 
-  return Promise.any(tasks);
+  try {
+    return await Promise.any(tasks);
+  } finally {
+    cleanupTimers();
+  }
 }
 
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
-    if (env.PROXY_SECRET) {
-      const auth = request.headers.get("Authorization") || "";
-      if (auth !== `Bearer ${env.PROXY_SECRET}`) {
-        return jsonResp({ error: { message: "Unauthorized proxy token" } }, 401);
-      }
     }
 
     const url = new URL(request.url);
@@ -95,6 +118,13 @@ export default {
       });
     }
 
+    if (env.PROXY_SECRET) {
+      const auth = request.headers.get("Authorization") || "";
+      if (auth !== `Bearer ${env.PROXY_SECRET}`) {
+        return jsonResp({ error: { message: "Unauthorized proxy token" } }, 401);
+      }
+    }
+
     if (request.method === "GET" && pathname.endsWith("/models")) {
       return jsonResp({
         object: "list",
@@ -103,6 +133,10 @@ export default {
           ...ALL_MODELS.map((id) => ({ id, object: "model", owned_by: id.split("/")[0] })),
         ],
       });
+    }
+
+    if (request.method !== "POST") {
+      return jsonResp({ error: { message: "Method not allowed; use POST /v1/chat/completions" } }, 405);
     }
 
     const accountId = env.CF_ACCOUNT_ID;
