@@ -6,7 +6,7 @@ const MODEL_WAVES = [
   [
     "google-ai-studio/gemini-3.5-flash",
     "google-ai-studio/gemini-3.1-flash-lite-preview",
-    "google-ai-studio/gemini-3.3-flash-preview",
+    "google-ai-studio/gemini-3-flash-preview",
   ],
 ];
 
