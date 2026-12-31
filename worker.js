@@ -1,30 +1,12 @@
 /**
- * Hermes Cloudflare AI Gateway — Parallel Race Auto-Fallback Router
- * ($0, No Card, 0 MB Server RAM, NO Dynamic Route UI Needed!)
+ * Hermes Cloudflare AI Gateway — Gemini-only model test router
  */
 
 const MODEL_WAVES = [
-  // Wave 1: Top quality + fastest (raced in parallel)
   [
-    "google-ai-studio/gemini-3.8-flash",
-    "groq/openai/gpt-oss-120b",
-    "openrouter/z-ai/glm-5.3:free",
-  ],
-  // Wave 2: Strong free backups across all your keys
-  [
-    "google-ai-studio/gemini-3.5-flash-lite",
-    "groq/qwen/qwen3.8-27b",
-    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-    "openrouter/google/gemma-4-26b-a4b-it:free",
-  ],
-  // Wave 3: Last-resort backups (never dead)
-  [
-    "groq/openai/gpt-oss-20b",
-    "openrouter/google/gemma-4-31b-it:free",
-    "openrouter/openrouter/free",
-    "cohere/command-a-03-2025",
-    "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "workers-ai/@cf/meta/llama-3.1-8b-instruct",
+    "google-ai-studio/gemini-3.5-flash",
+    "google-ai-studio/gemini-3.1-flash-lite-preview",
+    "google-ai-studio/gemini-3.3-flash-preview",
   ],
 ];
 
@@ -79,9 +61,7 @@ async function raceWave(models, targetUrl, outHeaders, baseBody, errors) {
     }
 
     if (settled) {
-      if (resp.body) {
-        resp.body.cancel().catch(() => {});
-      }
+      if (resp.body) resp.body.cancel().catch(() => {});
       throw new Error(`${model}: lost race`);
     }
 
@@ -108,12 +88,12 @@ export default {
     }
 
     const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, "");
+    const pathname = url.pathname.replace(/\\/+$/, "");
 
     if (request.method === "GET" && (pathname === "" || pathname === "/health")) {
       return jsonResp({
         status: "ok",
-        router: "hermes-cf-parallel-race",
+        router: "hermes-cf-gemini-test",
         waves: MODEL_WAVES,
       });
     }
@@ -173,12 +153,12 @@ export default {
           headers: respHeaders,
         });
       } catch {
-        // Entire wave failed -> try next wave
+        // All Gemini test candidates failed; report exact attempts below.
       }
     }
 
     return jsonResp(
-      { error: { message: "All fallback waves failed", attempts: errors } },
+      { error: { message: "All Gemini test models failed", attempts: errors } },
       502
     );
   },
